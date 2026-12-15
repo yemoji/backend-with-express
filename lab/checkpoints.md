@@ -269,16 +269,20 @@ npm run lint                  # the no-deep-import rule rejects an import of ano
 
 ## W18 · Day 126: Lab 16, outbox
 
-**State.** Placing an order writes the order, items, movements and an `outbox_events` row in one transaction. A relay publishes unpublished events to a queue and marks them published. Consumers are idempotent through an inbox table. The payment client has timeout, retry with jitter and a circuit breaker.
+**State.** RabbitMQ runs in compose (`rabbitmq:4-management-alpine`, host ports 5673 and 15673, Day 121) with the topic exchange `stockroom.events`, the direct DLX `stockroom.dlx` and quorum queues with DLQs (`notifications`, `order-summary`, `payment-saga`). Every order state change writes a versioned event (`event_id`, `aggregate_id`, `aggregate_version`) to `outbox_events` in the same transaction; the after-commit enqueue of Day 85 is gone from the request path (Day 123). The worker runs one active outbox relay (advisory lock on a dedicated connection, `FOR UPDATE SKIP LOCKED`, confirms, `mandatory`), the `notifications` consumer with an `inbox_messages` claim (Day 122), the orchestrated payment saga with a 15-minute deadline (`order_sagas`, Day 123) and the `customer_order_view` projection behind `GET /v1/me/order-summary` with `X-Consistency-Token` (Day 124). Payments go through `HttpPaymentGateway` (timeout per attempt, 3 attempts with full jitter, `Retry-After`, circuit breaker, bulkhead) against `payments-stub` in compose (Day 125). Docs: `docs/architecture/service-map.md`, `consistency.md`, `resilience.md`, `docs/adr/005-modular-monolith-first.md`, `006-payment-saga.md`.
 
 **Checks.**
 
 ```bash
-# kill the relay, place 5 orders: 5 rows with published_at null; restart the relay: all 5 published exactly once
-# redeliver the same event: consumer records one effect
-# make the payment stub return 500 for 30 s: the breaker opens, calls fail fast, then it recovers
-npx tsx scripts/outbox-check.ts          # prints lost=0 duplicates_applied=0
+npx tsx scripts/outbox-check.ts --orders 20          # orders=20 … lost=0 duplicates_delivered=1 duplicates_applied=0 missing_effects=0, exit 0
+# stop the worker, place 5 orders: 5 rows with published_at null; start it: all 5 published, nothing older republished
+# the check republishes one event with its original event_id: the consumer logs "duplicate", one notification per order
+curl -s -X POST localhost:4010/_chaos -H 'Content-Type: application/json' -d '{"mode":"fail","seconds":30}'
+# the breaker opens (payment_breaker_state 1), calls fail fast, no order is cancelled; after 30 s: half-open -> closed
+npx vitest run tests/integration/inbox.test.ts src/lib/resilience
 ```
+
+The check must also fail when it should: with no worker running it prints `lost=<n>` and exits 1 (Day 126, section 3).
 
 ## W19 · Day 133: Lab 17, decisions on record
 

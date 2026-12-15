@@ -162,12 +162,14 @@ Status codes follow Day 29. Error codes are `UPPER_SNAKE_CASE`.
                                       |                +------+-----+
                             +---------v---------+             |
                             | worker (BullMQ)   |<------------+
-                            | outbox relay      |
-                            +-------------------+
+                            | outbox relay      |-----> RabbitMQ -----> consumers (in the worker)
+                            +-------------------+       (Day 121)       notifications, payment saga,
+                                                                        order-summary projection
 ```
 
 - **api**: the HTTP server. Stateless.
-- **worker**: separate entry point; runs queue consumers and the outbox relay.
+- **worker**: separate entry point; runs the BullMQ consumers, the outbox relay (one active instance, Day 123) and the RabbitMQ consumers (notifications, payment saga, order-summary projection).
+- **rabbitmq** (from Day 121): the event bus between the outbox relay and the consumers. **payments-stub** (from Day 125): a stand-in payment provider with a chaos switch.
 - Both share the codebase and the database.
 
 ## 6. Final project structure
@@ -239,6 +241,8 @@ Validated with Zod at startup (Day 33). Names are fixed so the lessons agree:
 | `AUTH_MODE` | `gateway` (or `jwt` locally) | Day 111 |
 | `GATEWAY_SIGNING_SECRET` | 32+ random bytes, base64 | Day 111 |
 | `SERVICE_TOKEN_PRIVATE_KEY` | Ed25519 private key (PEM) | Day 111 |
+| `AMQP_URL` | `amqp://stockroom:stockroom@localhost:5673` | Day 121 |
+| `PAYMENT_API_URL` | `http://localhost:4010` (the compose `payments-stub`) | Day 125 |
 
 ## 8. Libraries used
 
@@ -268,7 +272,7 @@ Only these, each introduced on the day shown. Where the roadmap names no library
 | `ws`, `socket.io` | WebSockets | 107 |
 | `graphql`, `dataloader` | GraphQL experiment | 109 |
 | `@grpc/grpc-js`, `@grpc/proto-loader` | gRPC experiment | 110 |
-| `amqplib` | RabbitMQ experiment | 121 |
+| `amqplib` | RabbitMQ: experiment on Day 121, Stockroom's event bus (outbox relay and consumers) from Day 123 | 121 |
 | `autocannon` | Load testing | 92 |
 | `typescript`, `tsx`, `eslint`, `typescript-eslint`, `prettier` | Tooling | 6 |
 
